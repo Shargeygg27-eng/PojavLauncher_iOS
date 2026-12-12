@@ -14,6 +14,9 @@
 #import "utils.h"
 
 #include <dlfcn.h>
+#if TARGET_OS_IOS
+#import "StealthSurfPack.h"
+#endif
 
 @implementation LauncherMenuCustomItem
 
@@ -65,6 +68,13 @@
             imageName:@"MenuInstallJar" action:^{
             [contentNavigationController performSelector:@selector(enterModInstaller)];
         }]];
+
+#if TARGET_OS_IOS
+    [self.options addObject:(id)[LauncherMenuCustomItem
+        title:@"TechnoMagic (test)" imageName:@"cloud" action:^{
+        SSPShow(self);
+    }]];
+#endif
 
     // TODO: Finish log-uploading service integration
     [self.options addObject:
