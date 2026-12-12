@@ -76,6 +76,10 @@
         SSLogin(self, ^(BOOL ok){ if(ok) { [self updateAccountInfo]; dispatch_async(dispatch_get_main_queue(), ^{ SSPShow(self); }); } });
     }]];
     [self.options addObject:(id)[LauncherMenuCustomItem
+        title:@"Prepare TechnoMagic" imageName:@"gamecontroller" action:^{
+        [contentNavigationController performSelector:@selector(prepareTechnoMagic)];
+    }]];
+    [self.options addObject:(id)[LauncherMenuCustomItem
         title:@"TechnoMagic (test)" imageName:@"cloud" action:^{
         SSPShow(self);
     }]];
