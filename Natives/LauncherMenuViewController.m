@@ -73,7 +73,7 @@
 #if TARGET_OS_IOS
     [self.options addObject:(id)[LauncherMenuCustomItem
         title:@"StealthSurf Login" imageName:@"person.crop.circle" action:^{
-        SSLogin(self, ^(BOOL ok){ if(ok) SSPShow(self); });
+        SSLogin(self, ^(BOOL ok){ if(ok) { [self updateAccountInfo]; dispatch_async(dispatch_get_main_queue(), ^{ SSPShow(self); }); } });
     }]];
     [self.options addObject:(id)[LauncherMenuCustomItem
         title:@"TechnoMagic (test)" imageName:@"cloud" action:^{
