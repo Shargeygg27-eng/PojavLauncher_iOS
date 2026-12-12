@@ -11,6 +11,7 @@
 #import "UIKit+hook.h"
 
 #include "utils.h"
+#import <CommonCrypto/CommonDigest.h>
 
 #define AUTORESIZE_MASKS UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
 #define sidebarNavController ((UINavigationController *)self.splitViewController.viewControllers[0])
@@ -26,6 +27,7 @@
 @property(nonatomic) UIPickerView* versionPickerView;
 @property(nonatomic) UITextField* versionTextField;
 @property(nonatomic) int versionSelectedAt;
+@property(nonatomic) BOOL forgePreparationInProgress;
 
 @end
 
@@ -246,8 +248,122 @@
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+// Create an ordinary Minecraft server-list entry; never replace the player's list.
+- (BOOL)seedTechnoMagicServerList:(NSString *)instance error:(NSError **)error {
+    NSString *path = [instance stringByAppendingPathComponent:@"servers.dat"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:path] ||
+        [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:path error:nil]) return YES;
+    const unsigned char nbt[] = {
+        0x0a,0x00,0x00,0x09,0x00,0x07,0x73,0x65,0x72,0x76,0x65,0x72,0x73,
+        0x0a,0x00,0x00,0x00,0x01,0x08,0x00,0x04,0x6e,0x61,0x6d,0x65,0x00,0x17,
+        0x53,0x74,0x65,0x61,0x6c,0x74,0x68,0x53,0x75,0x72,0x66,0x20,0x54,0x65,
+        0x63,0x68,0x6e,0x6f,0x4d,0x61,0x67,0x69,0x63,0x08,0x00,0x02,0x69,0x70,
+        0x00,0x18,0x6f,0x6e,0x6c,0x69,0x6e,0x65,0x6d,0x63,0x2e,0x73,0x74,0x65,
+        0x61,0x6c,0x74,0x68,0x73,0x75,0x72,0x66,0x2e,0x6e,0x65,0x74,0x00,0x00
+    };
+    return [[NSData dataWithBytes:nbt length:sizeof(nbt)] writeToFile:path options:NSDataWritingWithoutOverwriting error:error];
+}
+
+- (void)finishForgePreparationWithError:(NSString *)message {
+    self.forgePreparationInProgress = NO;
+    self.progressText.text = nil;
+    [self setInteractionEnabled:YES];
+    if (message) showDialog(self, @"TechnoMagic", message);
+}
+
+// Download the public, version-pinned Forge installer. No game session is used.
+- (void)downloadTechnoMagicForge {
+    self.progressText.text = @"Downloading official Forge installer...";
+    NSURL *url = [NSURL URLWithString:@"https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-installer.jar"];
+    NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    cfg.HTTPCookieStorage = nil;
+    cfg.HTTPShouldSetCookies = NO;
+    cfg.timeoutIntervalForResource = 120;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
+    [[session downloadTaskWithURL:url completionHandler:^(NSURL *tmp, NSURLResponse *res, NSError *error) {
+        NSString *failure = nil;
+        NSString *destination = nil;
+        if (error) failure = error.localizedDescription;
+        else if (![res isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)res).statusCode != 200 || !tmp)
+            failure = @"Forge download failed.";
+        else {
+            NSNumber *size = [NSFileManager.defaultManager attributesOfItemAtPath:tmp.path error:nil][NSFileSize];
+            NSData *data = size && size.unsignedLongLongValue <= 64ULL*1024*1024 ? [NSData dataWithContentsOfURL:tmp] : nil;
+            unsigned char digest[CC_SHA1_DIGEST_LENGTH];
+            NSMutableString *hex = [NSMutableString string];
+            if (data) {
+                CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
+                for (int i=0; i<CC_SHA1_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+            }
+            // Published checksum from the official Forge 1.7.10 downloads page.
+            if (![hex isEqualToString:@"fccafccf8ad4ce6d9f008e786b48ff53172bf9de"])
+                failure = @"Forge installer checksum mismatch.";
+            else {
+                NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                NSError *fileError = nil;
+                if (![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&fileError])
+                    failure = fileError.localizedDescription;
+                else {
+                    destination = [dir stringByAppendingPathComponent:@"forge-1.7.10-installer.jar"];
+                    if (![NSFileManager.defaultManager moveItemAtPath:tmp.path toPath:destination error:&fileError])
+                        failure = fileError.localizedDescription;
+                }
+            }
+        }
+        [session finishTasksAndInvalidate];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (failure) { [self finishForgePreparationWithError:failure]; return; }
+            if (![getPreference(@"game_directory") isEqualToString:@"TechnoMagic"]) {
+                [self finishForgePreparationWithError:@"The game folder changed. Select TechnoMagic again."]; return;
+            }
+            [self finishForgePreparationWithError:nil];
+            [self invokeAfterJITEnabled:^{
+                JavaGUIViewController *vc = [[JavaGUIViewController alloc] init];
+                vc.modalPresentationStyle = UIModalPresentationFullScreen;
+                vc.filepath = destination;
+                [self presentViewController:vc animated:YES completion:nil];
+            }];
+        });
+    }] resume];
+}
+
+- (void)prepareTechnoMagicVanilla:(NSString *)instance {
+    if (self.forgePreparationInProgress) return;
+    self.forgePreparationInProgress = YES;
+    [self setInteractionEnabled:NO];
+    NSString *baseJar = [instance stringByAppendingPathComponent:@"versions/1.7.10/1.7.10.jar"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:baseJar]) {
+        [self downloadTechnoMagicForge];
+        return;
+    }
+    self.progressText.text = @"Preparing Minecraft 1.7.10...";
+    AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
+    [manager GET:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json" parameters:nil headers:nil progress:nil success:^(NSURLSessionTask *task, NSDictionary *response) {
+        remoteVersionList = response[@"versions"];
+        NSObject *base = [MinecraftResourceUtils findVersion:@"1.7.10" inList:remoteVersionList];
+        if (!base || ![getPreference(@"game_directory") isEqualToString:@"TechnoMagic"]) {
+            [self finishForgePreparationWithError:@"Minecraft 1.7.10 metadata or instance unavailable."]; return;
+        }
+        [MinecraftResourceUtils downloadVersion:base callback:^(NSString *stage, NSProgress *main, NSProgress *progress) {
+            if (stage) {
+                self.progressText.text = stage;
+                self.progressViewMain.observedProgress = main;
+                self.progressViewSub.observedProgress = progress;
+                return;
+            }
+            if (!main || ![NSFileManager.defaultManager fileExistsAtPath:baseJar]) {
+                [self finishForgePreparationWithError:@"Base Minecraft download failed."]; return;
+            }
+            [self downloadTechnoMagicForge];
+        }];
+    } failure:^(NSURLSessionTask *task, NSError *error) {
+        [self finishForgePreparationWithError:error.localizedDescription];
+    }];
+}
+
 // Prepare the existing downloaded pack without changing account authorization.
 - (void)prepareTechnoMagic {
+    if (self.forgePreparationInProgress) return;
     NSFileManager *fm = NSFileManager.defaultManager;
     const char *home = getenv("POJAV_HOME");
     if (!home) { showDialog(self, @"TechnoMagic", @"Game storage not available."); return; }
@@ -275,6 +391,9 @@
     }
     setPreference(@"game_directory", @"TechnoMagic");
     setenv("POJAV_GAME_DIR", link.UTF8String, 1);
+    if (![self seedTechnoMagicServerList:instance error:&err]) {
+        showDialog(self, @"TechnoMagic", err.localizedDescription); return;
+    }
     NSString *version = @"1.7.10-Forge10.13.4.1614-1.7.10";
     NSString *versionJSON = [instance stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@/%@.json", version, version]];
     setPreference(@"selected_version_type", @0);
@@ -285,17 +404,7 @@
         showDialog(self, @"TechnoMagic", @"Forge is installed and the TechnoMagic instance is selected. Online session integration is still required.");
         return;
     }
-    [self reloadVersionList:0];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"TechnoMagic" message:@"Install the official Forge 1.7.10 (1614) client into the selected game folder. This step does not modify account authentication." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Download Forge" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSURL *url = [NSURL URLWithString:@"https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-installer.jar"];
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Open downloaded JAR" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self enterModInstaller]; });
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+    [self prepareTechnoMagicVanilla:instance];
 }
 
 - (void)enterModInstaller {
