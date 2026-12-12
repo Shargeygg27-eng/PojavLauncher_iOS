@@ -104,6 +104,17 @@ static NSString *SSPInstall(NSURLSession *session, NSString *token) {
             ![@[@"10.13.4.1614",@"1.7.10-10.13.4.1614",@"1.7.10-10.13.4.1614-1.7.10"] containsObject:forge]) return @"Unsupported manifest or Forge version.";
         NSURL *base = [NSURL URLWithString:baseString];
         if (!SSPAllowed(base) || base.query || base.fragment) return @"Invalid file origin.";
+        NSDictionary *agent = manifest[@"authlibInjector"];
+        NSString *agentPath = [agent isKindOfClass:NSDictionary.class] ? agent[@"urlPath"] : nil;
+        NSString *agentHash = [agent isKindOfClass:NSDictionary.class] ? agent[@"sha256"] : nil;
+        if (!SSPSafePath(agentPath) || ![agentHash isKindOfClass:NSString.class] || agentHash.length != 64 ||
+            [agentHash rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet]].location != NSNotFound) return @"Authlib Injector manifest entry not recognized.";
+        NSURL *agentRemote = base;
+        for (NSString *part in [agentPath componentsSeparatedByString:@"/"]) agentRemote = [agentRemote URLByAppendingPathComponent:part];
+        NSURL *agentLocal = [stage URLByAppendingPathComponent:@"authlib-injector.jar"];
+        failure = SSPFetch(session, agentRemote, agentLocal, 32ULL*1024*1024, token);
+        if (failure) return failure;
+        if (![SSPDigest(agentLocal) isEqualToString:agentHash.lowercaseString]) return @"Authlib Injector checksum mismatch.";
         NSMutableSet *seen = [NSMutableSet set];
         NSMutableArray *plan = [NSMutableArray array];
         NSArray *roots = @[@"mods",@"config",@"scripts",@"resourcepacks",@"shaderpacks",@"resources"];
@@ -140,7 +151,7 @@ static NSString *SSPInstall(NSURLSession *session, NSString *token) {
         NSData *profileData = [NSJSONSerialization dataWithJSONObject:profile options:NSJSONWritingPrettyPrinted error:&err];
         if (!profileData || ![profileData writeToURL:[stage URLByAppendingPathComponent:@"launcher_profiles.json"] options:NSDataWritingAtomic error:&err]) return err.localizedDescription ?: @"Profile write failed.";
         if (![fm moveItemAtURL:stage toURL:target error:&err]) return err.localizedDescription;
-        return [NSString stringWithFormat:@"Verified %lu files. Select TechnoMagic in Game Directory. Forge installation and official online authentication still required.", (unsigned long)plan.count];
+        return [NSString stringWithFormat:@"Verified %lu files. Select TechnoMagic in Game Directory. Forge installation still required. Use StealthSurf Login and the TechnoMagic instance to join.", (unsigned long)plan.count];
     } @finally {
         if ([fm fileExistsAtPath:stage.path]) [fm removeItemAtURL:stage error:nil];
     }
