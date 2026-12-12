@@ -109,7 +109,7 @@ jstring UIKit_accessClipboard(JNIEnv* env, jint action, jstring copySrc) {
 void UIKit_launchMinecraftSurfaceVC() {
     // Leave this pref, might be useful later for launching with Quick Actions/Shortcuts/URL Scheme
     //setPreference(@"internal_launch_on_boot", getPreference(@"restart_before_launch"));
-    setPreference(@"selected_account", BaseAuthenticator.current.authData[@"username"]);
+    if (![BaseAuthenticator.current.authData[@"stealthSurf"] boolValue]) setPreference(@"selected_account", BaseAuthenticator.current.authData[@"username"]);
     setPreference(@"internal_useStackQueue", @(isUseStackQueueCall ? YES : NO));
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *window = currentWindow();
