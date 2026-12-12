@@ -285,6 +285,16 @@
         return;
     }
 
+    BOOL ssAccount = [BaseAuthenticator.current.authData[@"stealthSurf"] boolValue];
+    BOOL ssInstance = [getPreference(@"game_directory") isEqualToString:@"TechnoMagic"];
+    if (ssAccount != ssInstance) {
+        showDialog(self, @"TechnoMagic", ssInstance ? @"Sign in through StealthSurf Login first." : @"Select the TechnoMagic game directory before using the StealthSurf account.");
+        return;
+    }
+    if (ssAccount && ![[NSFileManager defaultManager] fileExistsAtPath:[NSString stringWithFormat:@"%s/instances/TechnoMagic/authlib-injector.jar", getenv("POJAV_HOME")]]) {
+        showDialog(self, @"TechnoMagic", @"Download the verified TechnoMagic pack first.");
+        return;
+    }
     sender.alpha = 0.5;
     [self setInteractionEnabled:NO];
 
