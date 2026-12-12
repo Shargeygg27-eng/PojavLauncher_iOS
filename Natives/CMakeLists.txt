@@ -159,6 +159,8 @@ target_link_libraries(PojavLauncher
   "-F'${CMAKE_CURRENT_LIST_DIR}/resources/Frameworks'"
   "-framework AltKit"
   "-framework AuthenticationServices"
+  "-framework SafariServices"
+  "-framework Security"
   "-framework AVFoundation"
   "-framework CAltKit"
   "-framework CoreGraphics"
