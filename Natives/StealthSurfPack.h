@@ -47,11 +47,13 @@ static void SSPAlert(UIViewController *vc, NSString *message) {
 }
 // Call only from a background queue. Download to a newly created local staging file.
 // No credentials are accepted or sent in this experimental public-manifest probe.
-static NSString *SSPFetch(NSURLSession *s, NSURL *url, NSURL *destination, unsigned long long limit) {
+static NSString *SSPFetch(NSURLSession *s, NSURL *url, NSURL *destination, unsigned long long limit, NSString *token) {
     if (!SSPAllowed(url)) return @"Unapproved HTTPS origin.";
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block NSString *failure = nil;
-    NSURLSessionDownloadTask *task = [s downloadTaskWithURL:url completionHandler:^(NSURL *tmp, NSURLResponse *res, NSError *err) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    if (token.length && [url.host.lowercaseString isEqualToString:@"mc.stealthsurf.net"]) [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+    NSURLSessionDownloadTask *task = [s downloadTaskWithRequest:request completionHandler:^(NSURL *tmp, NSURLResponse *res, NSError *err) {
         NSInteger status = [res isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)res).statusCode : 0;
         if (err) failure = err.localizedDescription;
         else if (status == 401 || status == 403) failure = [NSString stringWithFormat:@"HTTP %ld: official authorization required. No account bypass attempted.", (long)status];
@@ -72,7 +74,7 @@ static NSString *SSPFetch(NSURLSession *s, NSURL *url, NSURL *destination, unsig
     }
     return failure;
 }
-static NSString *SSPInstall(NSURLSession *session) {
+static NSString *SSPInstall(NSURLSession *session, NSString *token) {
     NSFileManager *fm = NSFileManager.defaultManager;
     const char *home = getenv("POJAV_HOME");
     if (!home) return @"Pojav home not available.";
@@ -88,7 +90,7 @@ static NSString *SSPInstall(NSURLSession *session) {
     NSString *failure = nil;
     @try {
         NSURL *manifestPath = [stage URLByAppendingPathComponent:@".manifest"];
-        failure = SSPFetch(session, [NSURL URLWithString:@"https://mc.stealthsurf.net/api/launcher/manifest"], manifestPath, 16*1024*1024);
+        failure = SSPFetch(session, [NSURL URLWithString:@"https://mc.stealthsurf.net/api/launcher/manifest"], manifestPath, 16*1024*1024, token);
         if (failure) return failure;
         NSData *bytes = [NSData dataWithContentsOfURL:manifestPath];
         id obj = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
@@ -127,7 +129,7 @@ static NSString *SSPInstall(NSURLSession *session) {
         for (NSDictionary *file in plan) {
             NSURL *out = [stage URLByAppendingPathComponent:file[@"path"]];
             if (![fm createDirectoryAtURL:[out URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:&err]) return err.localizedDescription;
-            failure = SSPFetch(session, file[@"url"], out, 512ULL*1024*1024);
+            failure = SSPFetch(session, file[@"url"], out, 512ULL*1024*1024, token);
             if (failure) return failure;
             unsigned long long size = [fm attributesOfItemAtPath:out.path error:nil][NSFileSize] ? [[fm attributesOfItemAtPath:out.path error:nil][NSFileSize] unsignedLongLongValue] : 0;
             total += size;
@@ -144,16 +146,17 @@ static NSString *SSPInstall(NSURLSession *session) {
     }
 }
 static void SSPShow(UIViewController *vc) {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"TechnoMagic (experimental)" message:@"Test public manifest and download verified files into a separate instance. Official game authorization is not implemented in this build. No passwords are requested." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"TechnoMagic (experimental)" message:@"Download verified files into a separate instance. Sign in through StealthSurf Login first for an authorized manifest. No passwords are requested." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Official site" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://mc.stealthsurf.net/"] options:@{} completionHandler:nil];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Check and download" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *token = [SSAuthToken copy];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
             cfg.HTTPShouldSetCookies = NO; cfg.URLCache = nil; cfg.timeoutIntervalForResource = 300;
             NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:[SSPNoRedirect new] delegateQueue:nil];
-            NSString *result = SSPInstall(session);
+            NSString *result = SSPInstall(session, token);
             [session finishTasksAndInvalidate];
             SSPAlert(vc, result ?: @"Unknown error.");
         });
