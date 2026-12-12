@@ -240,6 +240,58 @@
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+// Prepare the existing downloaded pack without changing account authorization.
+- (void)prepareTechnoMagic {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    const char *home = getenv("POJAV_HOME");
+    if (!home) { showDialog(self, @"TechnoMagic", @"Game storage not available."); return; }
+    NSString *root = @(home);
+    NSString *instance = [root stringByAppendingPathComponent:@"instances/TechnoMagic"];
+    NSString *link = [root stringByAppendingPathComponent:@"Library/Application Support/minecraft"];
+    BOOL isDirectory = NO;
+    if (![fm fileExistsAtPath:instance isDirectory:&isDirectory] || !isDirectory ||
+        ![fm fileExistsAtPath:[instance stringByAppendingPathComponent:@"launcher_profiles.json"]]) {
+        showDialog(self, @"TechnoMagic", @"Download the TechnoMagic pack from the menu first."); return;
+    }
+    NSError *err = nil;
+    NSString *old = [fm destinationOfSymbolicLinkAtPath:link error:nil];
+    if (!old && [fm fileExistsAtPath:link]) {
+        showDialog(self, @"TechnoMagic", @"Existing game folder is not a symbolic link. No files changed."); return;
+    }
+    if (![old isEqualToString:instance]) {
+        if (old && ![fm removeItemAtPath:link error:&err]) {
+            showDialog(self, @"TechnoMagic", err.localizedDescription); return;
+        }
+        if (![fm createSymbolicLinkAtPath:link withDestinationPath:instance error:&err]) {
+            if (old) [fm createSymbolicLinkAtPath:link withDestinationPath:old error:nil];
+            showDialog(self, @"TechnoMagic", err.localizedDescription); return;
+        }
+    }
+    setPreference(@"game_directory", @"TechnoMagic");
+    unsetenv("DEMO_LOCK");
+    setenv("POJAV_GAME_DIR", link.UTF8String, 1);
+    NSString *version = @"1.7.10-Forge10.13.4.1614-1.7.10";
+    NSString *versionJSON = [instance stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@/%@.json", version, version]];
+    setPreference(@"selected_version_type", @0);
+    if ([fm fileExistsAtPath:versionJSON]) {
+        setPreference(@"selected_version", version);
+        [self reloadVersionList:0];
+        showDialog(self, @"TechnoMagic", @"Forge is installed and the TechnoMagic instance is selected. Online session integration is still required.");
+        return;
+    }
+    [self reloadVersionList:0];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"TechnoMagic" message:@"Install the official Forge 1.7.10 (1614) client into the selected game folder. This step does not modify account authentication." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Download Forge" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSURL *url = [NSURL URLWithString:@"https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-installer.jar"];
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Open downloaded JAR" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self enterModInstaller]; });
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 - (void)enterModInstaller {
     UIDocumentPickerViewController *documentPicker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"com.sun.java-archive"]
             inMode:UIDocumentPickerModeImport];
