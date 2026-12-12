@@ -88,7 +88,22 @@ public class PojavLauncher {
         //CallbackBridge.mouseX = width / 2;
         //CallbackBridge.mouseY = height / 2;
 
-        MinecraftAccount account = MinecraftAccount.load(args[0]);
+        MinecraftAccount account;
+        String ssUser = System.getenv("POJAV_SS_USER");
+        if (ssUser != null && ssUser.equals(args[0])) {
+            String token = System.getenv("POJAV_SS_TOKEN");
+            String uuid = System.getenv("POJAV_SS_UUID");
+            if (token == null || token.isEmpty() || uuid == null || uuid.isEmpty())
+                throw new IllegalStateException("StealthSurf game session missing; sign in again.");
+            account = new MinecraftAccount();
+            account.username = ssUser;
+            account.accessToken = token;
+            account.profileId = uuid;
+            account.clientToken = "0";
+            account.xuid = "0";
+        } else {
+            account = MinecraftAccount.load(args[0]);
+        }
         JMinecraftVersionList.Version version = Tools.getVersionInfo(args[1]);
         System.out.println("Launching Minecraft " + version.id);
         String configPath;
