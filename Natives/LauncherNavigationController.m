@@ -139,10 +139,9 @@
 - (BOOL)isVersionInstalled:(NSString *)versionId
 {
     NSString *localPath = [NSString stringWithFormat:@"%s/versions/%@", getenv("POJAV_GAME_DIR"), versionId];
-    BOOL isDirectory;
+    BOOL isDirectory = NO;
     NSFileManager *fileManager = [NSFileManager defaultManager];
-    [fileManager fileExistsAtPath:localPath isDirectory:&isDirectory];
-    return isDirectory;
+    return [fileManager fileExistsAtPath:localPath isDirectory:&isDirectory] && isDirectory;
 }
 
 - (void)fetchLocalVersionList
@@ -162,13 +161,20 @@
 - (void)reloadVersionList:(int)type
 {
     __block NSObject *lastSelected = nil;
-    if (self.versionList.count > 0 && self.versionSelectedAt >= 0) {
+    if (self.versionSelectedAt >= 0 && (NSUInteger)self.versionSelectedAt < self.versionList.count) {
         lastSelected = self.versionList[self.versionSelectedAt];
     }
     [self.versionList removeAllObjects];
 
     void(^reloadCompletion)(void) = ^{
         [self.versionPickerView reloadAllComponents];
+        if (self.versionList.count == 0) {
+            self.versionSelectedAt = -1;
+            self.versionTextField.text = @"";
+            self.buttonInstall.enabled = NO;
+            self.progressViewMain.progress = 0;
+            return;
+        }
 
         if (self.versionSelectedAt < 0 && lastSelected != nil) {
             NSObject *nearest = [MinecraftResourceUtils findNearestVersion:lastSelected expectedType:type];
@@ -268,13 +274,13 @@
         }
     }
     setPreference(@"game_directory", @"TechnoMagic");
-    unsetenv("DEMO_LOCK");
     setenv("POJAV_GAME_DIR", link.UTF8String, 1);
     NSString *version = @"1.7.10-Forge10.13.4.1614-1.7.10";
     NSString *versionJSON = [instance stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@/%@.json", version, version]];
     setPreference(@"selected_version_type", @0);
     if ([fm fileExistsAtPath:versionJSON]) {
         setPreference(@"selected_version", version);
+        self.versionTextField.text = version;
         [self reloadVersionList:0];
         showDialog(self, @"TechnoMagic", @"Forge is installed and the TechnoMagic instance is selected. Online session integration is still required.");
         return;
