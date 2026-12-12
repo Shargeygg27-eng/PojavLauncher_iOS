@@ -1,5 +1,6 @@
 // Experimental OAuth PKCE client, using official browser login and a loopback callback.
 #import <SafariServices/SafariServices.h>
+#import "authenticator/BaseAuthenticator.h"
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <sys/socket.h>
@@ -104,7 +105,22 @@ static void SSLogin(UIViewController *vc, void (^done)(BOOL)) {
         if(![game[@"allowed"] isKindOfClass:NSNumber.class]||![game[@"allowed"] boolValue]||![game[@"yggdrasilAccessToken"] isKindOfClass:NSString.class]||![game[@"yggdrasilAccessToken"] length]||![game[@"uuid"] isKindOfClass:NSString.class]){
             SSAuthFinish(vc,browser,err?:@"Server did not return an authorized Minecraft session.",done,NO);return;
         }
-        dispatch_async(dispatch_get_main_queue(),^{SSAuthToken=[token copy];SSGameSession=[game copy];});
-        SSAuthFinish(vc,browser,@"Official Minecraft session received. Game-engine integration is not yet verified.",done,YES);
+        NSString *nick=game[@"nickname"], *uuid=game[@"uuid"], *agentURL=game[@"yggdrasilUrl"], *mcToken=game[@"yggdrasilAccessToken"];
+        NSURL *authURL=[agentURL isKindOfClass:NSString.class]?[NSURL URLWithString:agentURL]:nil;
+        if (![nick isKindOfClass:NSString.class] || ![nick length] || [nick length]>16 || [nick rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"] invertedSet]].location!=NSNotFound ||
+            ![uuid isKindOfClass:NSString.class] || ![[NSUUID alloc]initWithUUIDString:uuid.length==32?[NSString stringWithFormat:@"%@-%@-%@-%@-%@",[uuid substringWithRange:NSMakeRange(0,8)],[uuid substringWithRange:NSMakeRange(8,4)],[uuid substringWithRange:NSMakeRange(12,4)],[uuid substringWithRange:NSMakeRange(16,4)],[uuid substringFromIndex:20]]:uuid] ||
+            ![authURL.scheme isEqualToString:@"https"] || ![authURL.host.lowercaseString isEqualToString:@"mc.stealthsurf.net"] || authURL.user || authURL.password || (authURL.port && authURL.port.integerValue!=443) || authURL.query || authURL.fragment || ![authURL.path hasPrefix:@"/yggdrasil"] ||
+            [mcToken rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) {
+            SSAuthFinish(vc,browser,@"Game account fields or authentication service not recognized.",done,NO);return;
+        }
+        dispatch_async(dispatch_get_main_queue(),^{
+            SSAuthToken=[token copy];SSGameSession=[game copy];
+            BaseAuthenticator *account=[BaseAuthenticator new];
+            account.authData=[@{@"username":nick,@"profileId":uuid,@"accessToken":mcToken,@"stealthSurf":@YES,@"yggdrasilUrl":agentURL,@"xboxGamertag":@"StealthSurf"} mutableCopy];
+            BaseAuthenticator.current=account;
+        });
+        NSString *host=[game[@"serverHost"] isKindOfClass:NSString.class]?game[@"serverHost"]:@"mc.stealthsurf.net";
+        NSString *port=[game[@"serverPort"] isKindOfClass:NSNumber.class]?[game[@"serverPort"] stringValue]:@"";
+        SSAuthFinish(vc,browser,[NSString stringWithFormat:@"Official game session received for %@. Server: %@%@%@. Install the verified pack and Forge before joining.",nick,host,port.length?@":":@"",port],done,YES);
     });
 }
