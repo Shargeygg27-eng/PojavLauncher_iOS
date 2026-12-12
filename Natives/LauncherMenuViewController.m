@@ -15,6 +15,7 @@
 
 #include <dlfcn.h>
 #if TARGET_OS_IOS
+#import "StealthSurfAuth.h"
 #import "StealthSurfPack.h"
 #endif
 
@@ -70,6 +71,10 @@
         }]];
 
 #if TARGET_OS_IOS
+    [self.options addObject:(id)[LauncherMenuCustomItem
+        title:@"StealthSurf Login" imageName:@"person.crop.circle" action:^{
+        SSLogin(self, ^(BOOL ok){ if(ok) SSPShow(self); });
+    }]];
     [self.options addObject:(id)[LauncherMenuCustomItem
         title:@"TechnoMagic (test)" imageName:@"cloud" action:^{
         SSPShow(self);
