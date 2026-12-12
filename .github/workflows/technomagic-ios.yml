@@ -1,0 +1,56 @@
+name: TechnoMagic iOS experimental build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: stealthsurf-ios
+          submodules: recursive
+          persist-credentials: false
+      - name: Fetch and verify PojavLauncher 2.2 release
+        run: |
+          curl -fL --retry 2 -o base.ipa 'https://github.com/PojavLauncherTeam/PojavLauncher_iOS/releases/download/v2.2/net.kdt.pojavlauncher-2.2-ios.ipa'
+          echo '1be34026bb9e045ecb3bc483c53419d0f2f16f7a89c3db69f02c45df97e4f02b  base.ipa' | shasum -a 256 -c -
+          mkdir -p base
+          unzip -q base.ipa -d base
+      - name: Rebuild native iOS launcher
+        run: |
+          cmake -S Natives -B Natives/build \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Darwin \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DCMAKE_C_FLAGS="-arch arm64 -miphoneos-version-min=12.2" \
+            -DCONFIG_BRANCH=stealthsurf-ios \
+            -DCONFIG_COMMIT="$(git rev-parse --short HEAD)" \
+            -DCONFIG_RELEASE=0
+          cmake --build Natives/build --target PojavLauncher -j 3
+      - name: Package native executable with original Java runtime
+        run: |
+          APP=base/Payload/PojavLauncher.app
+          test -f Natives/build/PojavLauncher.app/PojavLauncher
+          cp Natives/build/PojavLauncher.app/PojavLauncher "$APP/PojavLauncher"
+          chmod 755 "$APP/PojavLauncher"
+          otool -L "$APP/PojavLauncher"
+          file "$APP/PojavLauncher"
+          rm -rf "$APP/_CodeSignature"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>get-task-allow</key><true/></dict></plist>' > test-entitlements.plist
+          codesign --force --sign - --entitlements test-entitlements.plist "$APP/PojavLauncher"
+          cd base
+          zip -q -y -r ../TechnoMagic-experimental.ipa Payload
+          cd ..
+          unzip -tq TechnoMagic-experimental.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechnoMagic-experimental-unsigned
+          path: TechnoMagic-experimental.ipa
+          if-no-files-found: error
